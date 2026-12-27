@@ -1,57 +1,101 @@
-diff --git a/files/usr/sbin/mwan3track b/files/usr/sbin/mwan3track
-index cdb1081..c5dc864 100755
 --- a/files/usr/sbin/mwan3track
 +++ b/files/usr/sbin/mwan3track
-@@ -20,6 +20,32 @@ WRAP() {
- 	FAMILY=$FAMILY DEVICE=$DEVICE SRCIP=$SRC_IP FWMARK=$MMX_DEFAULT LD_PRELOAD=/lib/mwan3/libwrap_mwan3_sockopt.so.1.0 $*
+@@ -6,6 +6,8 @@
+ 
+ INTERFACE=""
+ DEVICE=""
++PROBE_DEVICE=""
++PROBE_FWMARK=""
+ 
+ IFDOWN_EVENT=0
+ IFUP_EVENT=0
+@@ -15,9 +17,60 @@
+ 	[ -n "$killpids" ] && kill $killpids
  }
  
++# SO_BINDTODEVICE requires the probe's reply to arrive on the same netdev as
++# its request. On virtual translation interfaces such as 464xlat CLAT, the
++# translated reply arrives on the parent IPv6 link instead, so binding the
++# CLAT device loses every reply and marks a healthy member offline. Members
++# with an asymmetric return path for any other reason can opt out of device
++# binding and/or the policy mark per interface in /etc/config/mwan3.
++mwan3_init_probe_binding() {
++	local true_iface=$1 proto _bind _mark
++
++	PROBE_DEVICE=$DEVICE
++	PROBE_FWMARK=$MMX_DEFAULT
++
++	config_get_bool _bind "$INTERFACE" track_bind_device 1
++	[ "$_bind" -eq 0 ] && PROBE_DEVICE=""
++	config_get_bool _mark "$INTERFACE" track_fwmark 1
++	[ "$_mark" -eq 0 ] && PROBE_FWMARK=""
++
++	if [ -n "$PROBE_DEVICE" ]; then
++		proto=$(ifstatus "$true_iface" 2>/dev/null | awk -F'"' '/"proto"/ {print $4; exit}')
++		[ "$proto" = "464xlat" ] && PROBE_DEVICE=""
++	fi
++
++	LOG debug "probe binding for $INTERFACE ($DEVICE): device=[$PROBE_DEVICE] fwmark=[$PROBE_FWMARK] proto=[$proto]"
++}
++
+ WRAP() {
+ 	# shellcheck disable=SC2048
+-	FAMILY=$FAMILY DEVICE=$DEVICE SRCIP=$SRC_IP FWMARK=$MMX_DEFAULT LD_PRELOAD=/lib/mwan3/libwrap_mwan3_sockopt.so.1.0 $*
++	FAMILY=$FAMILY DEVICE=$PROBE_DEVICE SRCIP=$SRC_IP FWMARK=$PROBE_FWMARK LD_PRELOAD=/lib/mwan3/libwrap_mwan3_sockopt.so.1.0 $*
++}
++
 +# Same as WRAP but with an explicit source address, for candidate testing.
 +WRAP_SRC() {
 +	# shellcheck disable=SC2048
 +	local _src=$1
 +	shift
-+	FAMILY=$FAMILY DEVICE=$DEVICE SRCIP=$_src FWMARK=$MMX_DEFAULT LD_PRELOAD=/lib/mwan3/libwrap_mwan3_sockopt.so.1.0 $*
++	FAMILY=$FAMILY DEVICE=$PROBE_DEVICE SRCIP=$_src FWMARK=$PROBE_FWMARK LD_PRELOAD=/lib/mwan3/libwrap_mwan3_sockopt.so.1.0 $*
 +}
 +
 +# Both families probe through the wrapper. Binding only the source is NOT
 +# enough on this build: mwan3_hook sits on OUTPUT and mwan3_rules sends every
-+# unmarked packet to mwan3_policy_failover, which stamps the failover mark
-+# (table 17 -> the failover uplink). The echo request still leaves the member's
-+# own device (the bound source's "default from" route wins on transmit), but the
-+# flow is masqueraded with the failover uplink's address, so the reply comes
-+# back over the failover uplink instead of the member's. Measured on a
-+# two-modem box with per-device ICMPv6 counters: 20 unmarked pings from a
-+# modem's address gave 20 echo requests on that modem and 20 replies on the
-+# failover uplink, so the member's return path was never tested and the probe
-+# went down with the failover uplink. FWMARK=MMX_DEFAULT makes the policy hook
-+# skip the probe, so masquerade uses the egress device's own address; the same
-+# test after the change shows request and reply on the member's device.
++# unmarked packet to mwan3_policy_failover, which stamps 0x1100 (table 17 ->
++# the failover uplink). The echo request still leaves the member's own device
++# (the bound source's "default from" route wins on transmit), but the flow is
++# masqueraded with the failover uplink's address, so the reply comes back over
++# the failover uplink instead of the member's. Measured on a two-modem box with
++# per-device ICMPv6 counters: 20 unmarked pings from a modem's address gave 20
++# echo requests on that modem and 20 replies on the failover uplink, so the
++# member's return path was never tested and the probe went down with the
++# failover uplink. FWMARK=MMX_DEFAULT makes the policy hook skip the probe, so
++# masquerade uses the egress device's own address; the same test after the
++# change shows request and reply on the member's device.
 +track_ping() {
 +	# shellcheck disable=SC2086
 +	WRAP $PING -n -c $count -W $timeout -s $size -t $max_ttl -q $track_ip
-+}
-+
+ }
+ 
  clean_up() {
- 	LOG notice "Stopping mwan3track for interface \"${INTERFACE}\". Status was \"${STATUS}\""
- 	stop_subprocs
-@@ -210,6 +236,57 @@ started() {
+@@ -178,6 +231,7 @@
+ 
+ 	mwan3_get_true_iface true_iface $INTERFACE
+ 	network_get_device DEVICE $true_iface
++	mwan3_init_probe_binding "$true_iface"
+ 
+ 	if [ "$STATUS" != "online" ]; then
+ 		config_get STATUS $INTERFACE initial_state "online"
+@@ -210,6 +264,57 @@
  	echo 1 > $MWAN3TRACK_STATUS_DIR/$INTERFACE/STARTED
  }
  
-+# T-Mobile-style upstreams rotate the delegated /64 constantly; the source
++# Upstreams that rotate the delegated /64 constantly; the source
 +# pinned once by firstconnect() goes stale the moment its prefix's route is
 +# removed, falsely downing a healthy link until the next mwan3 restart.
 +# For ipv6 members re-derive the ping source once per round: prefer a
 +# non-deprecated global address, then fall back to deprecated ones (they
 +# still route fine), and only use an address that currently has a working
 +# source-constrained route to a track target.
-+# v2.1: route presence is NOT enough -- the carrier stops forwarding from
++# v2.1: route presence is NOT enough -- some upstreams stop forwarding from
 +# old /64s while the kernel "default from" route still exists, wedging the
 +# tracker on a dead prefix. So ping-test candidates too: try the source
 +# that answered last round first (fast path), then preferred/deprecated in
 +# order, and pick the first that BOTH routes and answers. If nothing
-+# answers this round (true carrier outage) fall back to a route-valid
++# answers this round (a genuine upstream outage) fall back to a route-valid
 +# source so normal failure accounting keeps running.
 +refresh_src_ip() {
 +	local cand probe_ip cands
@@ -93,7 +137,7 @@ index cdb1081..c5dc864 100755
  update_status() {
  	local track_ip=$1
  
-@@ -287,16 +364,17 @@ main() {
+@@ -287,16 +392,17 @@
  			wait $!
  		}
  		sleep_time=$interval
@@ -113,3 +157,14 @@ index cdb1081..c5dc864 100755
  							wait $!
  							ping_status=$?
  							loss="$(sed $TRACK_OUTPUT -ne 's/.* \([0-9]\+\)% packet loss.*/\1/p')"
+@@ -309,7 +415,9 @@
+ 						fi
+ 					;;
+ 					arping)
+-						WRAP arping -I $DEVICE -c $count -w $timeout -q $track_ip &> /dev/null &
++						local arping_dev=""
++						[ -n "$PROBE_DEVICE" ] && arping_dev="-I $PROBE_DEVICE"
++						WRAP arping $arping_dev -c $count -w $timeout -q $track_ip &> /dev/null &
+ 						wait $!
+ 						result=$?
+ 					;;

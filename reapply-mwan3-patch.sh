@@ -40,8 +40,8 @@ TRACKER="$TARGET/files/usr/sbin/mwan3track"
 	exit 2
 }
 
-if grep -q '^WRAP_SRC()' "$TRACKER"; then
-	echo "already patched: WRAP_SRC() present in $TRACKER (nothing to do)"
+if grep -q '^WRAP_SRC()' "$TRACKER" && grep -q '^mwan3_init_probe_binding()' "$TRACKER"; then
+	echo "already patched: WRAP_SRC() and mwan3_init_probe_binding() present in $TRACKER (nothing to do)"
 	exit 0
 fi
 
@@ -57,4 +57,4 @@ fi
 
 git -C "$TARGET" apply "$PATCH"
 echo "applied $PATCH to $TARGET"
-grep -n '^refresh_src_ip()\|^track_ping()' "$TRACKER" | sed 's/^/verify: /'
+grep -n '^refresh_src_ip()\|^track_ping()\|^mwan3_init_probe_binding()' "$TRACKER" | sed 's/^/verify: /'

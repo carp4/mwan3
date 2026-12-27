@@ -1,12 +1,13 @@
-# mwan3 — IPv6 track-source re-derive fix (local patch fork)
+# mwan3 — ROOter fixes (local patch fork)
 
 > **Not affiliated with the OpenWrt project.** This is a standalone local patch
 > fork of the `mwan3` package. It is **not** a fork of the
 > `openwrt/packages` repository and is not endorsed by or connected to its
 > maintainers.
 
-The current upstream `mwan3track` (2.12.2) has two defects that misreport a
-healthy WAN as offline:
+Baseline: `openwrt/packages` `net/mwan3` 2.12.2 (`29efbb4` import in this repo).
+
+This repo carries ROOter fixes on top of that baseline:
 
 - `mwan3track` resolves the tracking source address (`SRC_IP`) exactly once,
   in `firstconnect()`, and never refreshes it. When the upstream rotates the
@@ -21,21 +22,32 @@ healthy WAN as offline:
   with the failover uplink's address, so its replies arrive over that uplink.
   The member's own return path is never exercised, and every IPv6 member shares
   the failover uplink's fate.
+- `SO_BINDTODEVICE` on a 464xlat CLAT interface loses replies because translated
+  replies return on the parent IPv6 link, not the CLAT device. The tracker now
+  skips device binding for `proto=464xlat` members automatically and allows
+  per-interface `track_bind_device` / `track_fwmark` opt-outs when a member has
+  an asymmetric return path.
 
-This repo carries the fix: a `refresh_src_ip()` step that re-derives the
-tracking source on every round (preferring a non-deprecated global address,
-falling back through deprecated-but-routing addresses, and to a route-valid
-source when nothing answers), and a probe path that sends both families through
-the wrapper — `FWMARK=MMX_DEFAULT`, `SO_BINDTODEVICE` and the bound source —
-with `WRAP_SRC` added for the `refresh_src_ip()` candidate tests.
+The tracker fix keeps `refresh_src_ip()` (re-derive source per round) and the
+wrapped probe path (`FWMARK=MMX_DEFAULT`, source/device binding via the sockopt
+wrapper, `WRAP_SRC` for candidate tests). Probe binding is selected in
+`mwan3_init_probe_binding()`.
+
+This tree also carries small upstream-aligned helpers from newer OpenWrt
+`net/mwan3` (2.12.3-2.12.5): rpcd `get_int()` empty-value fallback, delegated
+IPv6 source selection via full CIDR/prefix match, and `nhid` route
+normalization. It keeps ROOter's `mwan3_get_iface_family()` preference for
+`mwan3.<iface>.family`.
 
 ## Contents
 
 | File | Purpose |
 | --- | --- |
-| `files/usr/sbin/mwan3track` | patched tracker (2.12.2 + fix) |
-| `Makefile` | upstream 2.12.2 with `PKG_RELEASE` bumped 4 → 5 |
-| `mwan3-v6-rederive-src.patch` | the fix (both parts) as a re-appliable patch |
+| `files/usr/sbin/mwan3track` | patched tracker (2.12.2 + ROOter fixes) |
+| `files/lib/mwan3/common.sh` | family/src-ip/route handling helpers |
+| `files/usr/share/rpcd/ucode/mwan3` | rpcd status helper |
+| `Makefile` | upstream 2.12.2 with `PKG_RELEASE` bumped 4 → 6 |
+| `mwan3-v6-rederive-src.patch` | tracker fix as a re-appliable patch (from baseline) |
 | `reapply-mwan3-patch.sh` | re-applies the patch after a feeds update reverts the tracker |
 | `files/`, `src/`, `test.sh`, `test-version.sh` | unmodified upstream package content |
 
@@ -43,7 +55,7 @@ with `WRAP_SRC` added for the `refresh_src_ip()` candidate tests.
 
 - Upstream source: `https://github.com/openwrt/packages`, `net/mwan3`, at
   upstream commit `24d2074662472662eb3a540b535b0cab8f7d7460`.
-- Version: `2.12.2-r2` upstream → `2.12.2-r5` here (`PKG_RELEASE` bumped so a
+- Version: `2.12.2-r2` upstream baseline → `2.12.2-r6` here (`PKG_RELEASE` bumped so a
   rebuilt ipkg is not silently reused).
 - License: GPL-2.0, as declared in the upstream `Makefile`
   (`PKG_MAINTAINER Florian Eckert <fe@dev.tdt.de>`).
@@ -69,32 +81,28 @@ Alternatively, drop this directory into an OpenWrt package feed (e.g. as
 feeds update reverts the tracker to upstream, run:
 
 ```sh
-./reapply-mwan3-patch.sh        # applies the fix to this checkout
+./reapply-mwan3-patch.sh        # applies the tracker fix to this checkout
 ./reapply-mwan3-patch.sh --check
 ```
 
 The script refuses to run (`exit 3`) if the patch no longer applies cleanly —
 that is the signal that upstream changed the tracker and the fix needs
-re-derivation, not blind re-application.
+re-derivation, not blind re-application. It also detects an already-patched
+tracker (`WRAP_SRC()` + `mwan3_init_probe_binding()`).
 
 ## Verification
 
-- Hardware, 25.12 generation: with the fix installed, per-device ICMPv6
-  counters (`/proc/net/dev_snmp6/*/Icmp6OutEchos` and `Icmp6InEchoReplies`)
-  show the echo request and its reply on the member's own device every cycle,
-  and all members stay online with no down events. Control: an unmarked manual
-  `ping -6 -I <member source>` still lands its replies on the failover uplink,
-  so the policy mark is what changes the path.
-- Before the fix the same counters showed the requests leaving the member's
-  device while every reply arrived on the failover uplink. An earlier reading
-  based on interface packet totals ("the probe leaks to the failover uplink")
-  was an artefact of ordinary traffic on those links and is withdrawn.
-- The source re-derivation half was validated earlier on a carrier that rotates
-  the delegated `/64`: with it the WAN stays up through rotations, while stock
-  `mwan3track` (same version) marks the link offline and only a restart
-  recovers it.
-- The port to the current 2.12.2 tracker surface is covered by offline checks
-  against the real functions (source re-derivation, route-valid fallback, IPv4
-  no-op, IPv4 `WRAP` passthrough).
+- Hardware (OpenWrt/ROOter 25.12): per-device ICMPv6 counters show echo
+  request and reply on the member's own device every cycle, and members stay
+  online with no down events. Control: an unmarked manual `ping -6 -I <member
+  source>` still lands replies on the failover uplink, confirming policy-mark
+  behavior.
+- Source re-derivation was validated on a carrier that rotates the delegated
+  `/64`: with it WAN stays up through rotations, while stock `mwan3track`
+  marks the link offline until restart.
+- 464xlat/CLAT probe binding was validated on a live QMI IPv6-only modem:
+  binding `SO_BINDTODEVICE` to the CLAT device lost replies (replies returned
+  on parent IPv6 link), while the no-device-bind probe path succeeded and
+  CLAT tracking stayed online.
 - `mwan3-v6-rederive-src.patch` re-applies cleanly to the pristine 2.12.2
-  tracker and reproduces the committed tracker byte-for-byte.
+  tracker and reproduces the committed tracker byte-for-byte (`--check` and apply).
