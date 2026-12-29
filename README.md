@@ -6,6 +6,9 @@
 > maintainers.
 
 Baseline: `openwrt/packages` `net/mwan3` 2.12.2 (`29efbb4` import in this repo).
+The latest OpenWrt release branch (`openwrt-25.12`) ships `net/mwan3`
+2.12.0-r3; this repo keeps the 2.12.2 baseline and carries the helper fixes
+from newer upstream releases as listed below.
 
 This repo carries ROOter fixes on top of that baseline:
 
@@ -23,15 +26,17 @@ This repo carries ROOter fixes on top of that baseline:
   The member's own return path is never exercised, and every IPv6 member shares
   the failover uplink's fate.
 - `SO_BINDTODEVICE` on a 464xlat CLAT interface loses replies because translated
-  replies return on the parent IPv6 link, not the CLAT device. The tracker now
-  skips device binding for `proto=464xlat` members automatically and allows
-  per-interface `track_bind_device` / `track_fwmark` opt-outs when a member has
-  an asymmetric return path.
+  replies return on the parent IPv6 link, not the CLAT device. Device binding
+  is off by default; per-interface `track_bind_device='1'` opts in, and
+  `proto=464xlat` members always skip it. The policy mark is on by default;
+  per-interface `track_fwmark='0'` omits it for members whose probes fail with
+  the mark applied.
 
 The tracker fix keeps `refresh_src_ip()` (re-derive source per round) and the
-wrapped probe path (`FWMARK=MMX_DEFAULT`, source/device binding via the sockopt
-wrapper, `WRAP_SRC` for candidate tests). Probe binding is selected in
-`mwan3_init_probe_binding()`.
+wrapped probe path (source binding via the sockopt wrapper, optional device
+binding, optional `FWMARK=MMX_DEFAULT`, and `WRAP_SRC` for source
+re-derivation). Probe binding is selected explicitly in
+`mwan3_init_probe_binding()`; there is no protocol or device-type guessing.
 
 This tree also carries small upstream-aligned helpers from newer OpenWrt
 `net/mwan3` (2.12.3-2.12.5): rpcd `get_int()` empty-value fallback, delegated
@@ -46,16 +51,16 @@ normalization. It keeps ROOter's `mwan3_get_iface_family()` preference for
 | `files/usr/sbin/mwan3track` | patched tracker (2.12.2 + ROOter fixes) |
 | `files/lib/mwan3/common.sh` | family/src-ip/route handling helpers |
 | `files/usr/share/rpcd/ucode/mwan3` | rpcd status helper |
-| `Makefile` | upstream 2.12.2 with `PKG_RELEASE` bumped 4 → 6 |
+| `Makefile` | upstream 2.12.2 with `PKG_RELEASE` bumped 4 → 7 |
 | `mwan3-v6-rederive-src.patch` | tracker fix as a re-appliable patch (from baseline) |
 | `reapply-mwan3-patch.sh` | re-applies the patch after a feeds update reverts the tracker |
-| `files/`, `src/`, `test.sh`, `test-version.sh` | unmodified upstream package content |
+| `src/`, `test.sh`, `test-version.sh` | unmodified upstream package content |
 
 ## Provenance
 
 - Upstream source: `https://github.com/openwrt/packages`, `net/mwan3`, at
   upstream commit `24d2074662472662eb3a540b535b0cab8f7d7460`.
-- Version: `2.12.2-r2` upstream baseline → `2.12.2-r6` here (`PKG_RELEASE` bumped so a
+- Version: `2.12.2-r2` upstream baseline → `2.12.2-r7` here (`PKG_RELEASE` bumped so a
   rebuilt ipkg is not silently reused).
 - License: GPL-2.0, as declared in the upstream `Makefile`
   (`PKG_MAINTAINER Florian Eckert <fe@dev.tdt.de>`).

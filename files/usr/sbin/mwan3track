@@ -17,20 +17,23 @@ stop_subprocs() {
 	[ -n "$killpids" ] && kill $killpids
 }
 
-# SO_BINDTODEVICE requires the probe's reply to arrive on the same netdev as
-# its request. On virtual translation interfaces such as 464xlat CLAT, the
-# translated reply arrives on the parent IPv6 link instead, so binding the
-# CLAT device loses every reply and marks a healthy member offline. Members
-# with an asymmetric return path for any other reason can opt out of device
-# binding and/or the policy mark per interface in /etc/config/mwan3.
+# Probe socket options:
+# - SRCIP (wrapper source bind) is the default and is kept.
+# - SO_BINDTODEVICE is off by default; opt in per interface with
+#   track_bind_device='1'. 464xlat CLAT members always skip it (their
+#   translated replies return on the parent IPv6 link, not the CLAT device).
+# - MMX_DEFAULT fwmark keeps mwan3 policy from capturing local probe traffic;
+#   it is on by default and can be disabled per interface with track_fwmark='0'.
 mwan3_init_probe_binding() {
 	local true_iface=$1 proto _bind _mark
 
-	PROBE_DEVICE=$DEVICE
-	PROBE_FWMARK=$MMX_DEFAULT
+	PROBE_DEVICE=""
+	PROBE_FWMARK="$MMX_DEFAULT"
+	proto=""
 
-	config_get_bool _bind "$INTERFACE" track_bind_device 1
-	[ "$_bind" -eq 0 ] && PROBE_DEVICE=""
+	config_get_bool _bind "$INTERFACE" track_bind_device 0
+	[ "$_bind" -eq 1 ] && PROBE_DEVICE="$DEVICE"
+
 	config_get_bool _mark "$INTERFACE" track_fwmark 1
 	[ "$_mark" -eq 0 ] && PROBE_FWMARK=""
 
@@ -47,7 +50,7 @@ WRAP() {
 	FAMILY=$FAMILY DEVICE=$PROBE_DEVICE SRCIP=$SRC_IP FWMARK=$PROBE_FWMARK LD_PRELOAD=/lib/mwan3/libwrap_mwan3_sockopt.so.1.0 $*
 }
 
-# Same as WRAP but with an explicit source address, for candidate testing.
+# Same as WRAP but with an explicit source address, for source re-derivation.
 WRAP_SRC() {
 	# shellcheck disable=SC2048
 	local _src=$1

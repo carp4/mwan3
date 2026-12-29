@@ -1,3 +1,5 @@
+diff --git a/files/usr/sbin/mwan3track b/files/usr/sbin/mwan3track
+index cdb1081..4ebdfc2 100755
 --- a/files/usr/sbin/mwan3track
 +++ b/files/usr/sbin/mwan3track
 @@ -6,6 +6,8 @@
@@ -9,24 +11,27 @@
  
  IFDOWN_EVENT=0
  IFUP_EVENT=0
-@@ -15,9 +17,60 @@
+@@ -15,9 +17,63 @@ stop_subprocs() {
  	[ -n "$killpids" ] && kill $killpids
  }
  
-+# SO_BINDTODEVICE requires the probe's reply to arrive on the same netdev as
-+# its request. On virtual translation interfaces such as 464xlat CLAT, the
-+# translated reply arrives on the parent IPv6 link instead, so binding the
-+# CLAT device loses every reply and marks a healthy member offline. Members
-+# with an asymmetric return path for any other reason can opt out of device
-+# binding and/or the policy mark per interface in /etc/config/mwan3.
++# Probe socket options:
++# - SRCIP (wrapper source bind) is the default and is kept.
++# - SO_BINDTODEVICE is off by default; opt in per interface with
++#   track_bind_device='1'. 464xlat CLAT members always skip it (their
++#   translated replies return on the parent IPv6 link, not the CLAT device).
++# - MMX_DEFAULT fwmark keeps mwan3 policy from capturing local probe traffic;
++#   it is on by default and can be disabled per interface with track_fwmark='0'.
 +mwan3_init_probe_binding() {
 +	local true_iface=$1 proto _bind _mark
 +
-+	PROBE_DEVICE=$DEVICE
-+	PROBE_FWMARK=$MMX_DEFAULT
++	PROBE_DEVICE=""
++	PROBE_FWMARK="$MMX_DEFAULT"
++	proto=""
 +
-+	config_get_bool _bind "$INTERFACE" track_bind_device 1
-+	[ "$_bind" -eq 0 ] && PROBE_DEVICE=""
++	config_get_bool _bind "$INTERFACE" track_bind_device 0
++	[ "$_bind" -eq 1 ] && PROBE_DEVICE="$DEVICE"
++
 +	config_get_bool _mark "$INTERFACE" track_fwmark 1
 +	[ "$_mark" -eq 0 ] && PROBE_FWMARK=""
 +
@@ -44,7 +49,7 @@
 +	FAMILY=$FAMILY DEVICE=$PROBE_DEVICE SRCIP=$SRC_IP FWMARK=$PROBE_FWMARK LD_PRELOAD=/lib/mwan3/libwrap_mwan3_sockopt.so.1.0 $*
 +}
 +
-+# Same as WRAP but with an explicit source address, for candidate testing.
++# Same as WRAP but with an explicit source address, for source re-derivation.
 +WRAP_SRC() {
 +	# shellcheck disable=SC2048
 +	local _src=$1
@@ -71,7 +76,7 @@
  }
  
  clean_up() {
-@@ -178,6 +231,7 @@
+@@ -178,6 +234,7 @@ firstconnect() {
  
  	mwan3_get_true_iface true_iface $INTERFACE
  	network_get_device DEVICE $true_iface
@@ -79,7 +84,7 @@
  
  	if [ "$STATUS" != "online" ]; then
  		config_get STATUS $INTERFACE initial_state "online"
-@@ -210,6 +264,57 @@
+@@ -210,6 +267,57 @@ started() {
  	echo 1 > $MWAN3TRACK_STATUS_DIR/$INTERFACE/STARTED
  }
  
@@ -137,7 +142,7 @@
  update_status() {
  	local track_ip=$1
  
-@@ -287,16 +392,17 @@
+@@ -287,16 +395,17 @@ main() {
  			wait $!
  		}
  		sleep_time=$interval
@@ -157,7 +162,7 @@
  							wait $!
  							ping_status=$?
  							loss="$(sed $TRACK_OUTPUT -ne 's/.* \([0-9]\+\)% packet loss.*/\1/p')"
-@@ -309,7 +415,9 @@
+@@ -309,7 +418,9 @@ main() {
  						fi
  					;;
  					arping)

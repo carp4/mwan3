@@ -24,12 +24,12 @@
 # The rules below select 'failover' on purpose -- that is ROOter's default.
 # Do not switch them to 'balanced' here.
 #
-# Optional per-interface probe binding options (default 1 for both):
-#   option track_bind_device '0'   omit SO_BINDTODEVICE from track probes
-#   option track_fwmark '0'        omit the policy mark from track probes
-# 464xlat CLAT members automatically omit SO_BINDTODEVICE (their translated
-# replies return on the parent IPv6 link, not on the CLAT device). Set either
-# option to 0 only on a member whose return path is genuinely asymmetric.
+# Optional per-interface probe binding options:
+#   option track_bind_device '1'   bind track probes to the netdev (default 0)
+#   option track_fwmark '0'        omit the policy mark from probes (default 1)
+# 464xlat CLAT members always omit SO_BINDTODEVICE (their translated replies
+# return on the parent IPv6 link, not on the CLAT device). Set track_fwmark to
+# 0 only on a member whose probes fail with the policy mark applied.
 
 config globals 'globals'
 	option mmx_mask '0x3F00'
