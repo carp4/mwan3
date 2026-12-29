@@ -27,9 +27,9 @@
 # Optional per-interface probe binding options:
 #   option track_bind_device '1'   bind track probes to the netdev (default 0)
 #   option track_fwmark '0'        omit the policy mark from probes (default 1)
-# 464xlat CLAT members always omit SO_BINDTODEVICE (their translated replies
-# return on the parent IPv6 link, not on the CLAT device). Set track_fwmark to
-# 0 only on a member whose probes fail with the policy mark applied.
+# 464xlat CLAT members always bind their probes to the CLAT netdev so the
+# probe cannot leak through another interface's default route. Set track_fwmark
+# to 0 only on a member whose probes fail with the policy mark applied.
 
 config globals 'globals'
 	option mmx_mask '0x3F00'

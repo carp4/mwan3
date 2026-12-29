@@ -25,10 +25,11 @@ This repo carries ROOter fixes on top of that baseline:
   with the failover uplink's address, so its replies arrive over that uplink.
   The member's own return path is never exercised, and every IPv6 member shares
   the failover uplink's fate.
-- `SO_BINDTODEVICE` on a 464xlat CLAT interface loses replies because translated
-  replies return on the parent IPv6 link, not the CLAT device. Device binding
-  is off by default; per-interface `track_bind_device='1'` opts in, and
-  `proto=464xlat` members always skip it. The policy mark is on by default;
+- A 464xlat probe that is not bound to its CLAT netdev can follow another
+  interface's default route and report online while the CLAT path is dead.
+  `proto=464xlat` members always bind `SO_BINDTODEVICE` to their CLAT netdev.
+  Other members keep device binding off by default and opt in per interface
+  with `track_bind_device='1'`. The policy mark is on by default;
   per-interface `track_fwmark='0'` omits it for members whose probes fail with
   the mark applied.
 
@@ -51,7 +52,7 @@ normalization. It keeps ROOter's `mwan3_get_iface_family()` preference for
 | `files/usr/sbin/mwan3track` | patched tracker (2.12.2 + ROOter fixes) |
 | `files/lib/mwan3/common.sh` | family/src-ip/route handling helpers |
 | `files/usr/share/rpcd/ucode/mwan3` | rpcd status helper |
-| `Makefile` | upstream 2.12.2 with `PKG_RELEASE` bumped 4 → 7 |
+| `Makefile` | upstream 2.12.2 with `PKG_RELEASE` bumped 4 → 8 |
 | `mwan3-v6-rederive-src.patch` | tracker fix as a re-appliable patch (from baseline) |
 | `reapply-mwan3-patch.sh` | re-applies the patch after a feeds update reverts the tracker |
 | `src/`, `test.sh`, `test-version.sh` | unmodified upstream package content |
@@ -60,7 +61,7 @@ normalization. It keeps ROOter's `mwan3_get_iface_family()` preference for
 
 - Upstream source: `https://github.com/openwrt/packages`, `net/mwan3`, at
   upstream commit `24d2074662472662eb3a540b535b0cab8f7d7460`.
-- Version: `2.12.2-r2` upstream baseline → `2.12.2-r7` here (`PKG_RELEASE` bumped so a
+- Version: `2.12.2-r2` upstream baseline → `2.12.2-r8` here (`PKG_RELEASE` bumped so a
   rebuilt ipkg is not silently reused).
 - License: GPL-2.0, as declared in the upstream `Makefile`
   (`PKG_MAINTAINER Florian Eckert <fe@dev.tdt.de>`).
@@ -105,9 +106,10 @@ tracker (`WRAP_SRC()` + `mwan3_init_probe_binding()`).
 - Source re-derivation was validated on a carrier that rotates the delegated
   `/64`: with it WAN stays up through rotations, while stock `mwan3track`
   marks the link offline until restart.
-- 464xlat/CLAT probe binding was validated on a live QMI IPv6-only modem:
-  binding `SO_BINDTODEVICE` to the CLAT device lost replies (replies returned
-  on parent IPv6 link), while the no-device-bind probe path succeeded and
-  CLAT tracking stayed online.
+- 464xlat/CLAT probe binding was validated on live nat46 devices: a healthy
+  `464-wan6_4` device answered device-bound wrapped probes with request and
+  reply counters both advancing on the CLAT netdev, while a CLAT whose parent
+  IPv6 data call was dead kept the device-bound probe on `464-CLAT1`/`wwan0`
+  and failed instead of leaking through the other WAN's default route.
 - `mwan3-v6-rederive-src.patch` re-applies cleanly to the pristine 2.12.2
   tracker and reproduces the committed tracker byte-for-byte (`--check` and apply).

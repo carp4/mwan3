@@ -1,5 +1,5 @@
 diff --git a/files/usr/sbin/mwan3track b/files/usr/sbin/mwan3track
-index cdb1081..4ebdfc2 100755
+index cdb1081..8514864 100755
 --- a/files/usr/sbin/mwan3track
 +++ b/files/usr/sbin/mwan3track
 @@ -6,6 +6,8 @@
@@ -11,15 +11,16 @@ index cdb1081..4ebdfc2 100755
  
  IFDOWN_EVENT=0
  IFUP_EVENT=0
-@@ -15,9 +17,63 @@ stop_subprocs() {
+@@ -15,9 +17,64 @@ stop_subprocs() {
  	[ -n "$killpids" ] && kill $killpids
  }
  
 +# Probe socket options:
 +# - SRCIP (wrapper source bind) is the default and is kept.
 +# - SO_BINDTODEVICE is off by default; opt in per interface with
-+#   track_bind_device='1'. 464xlat CLAT members always skip it (their
-+#   translated replies return on the parent IPv6 link, not the CLAT device).
++#   track_bind_device='1'. 464xlat members always bind to their CLAT netdev so
++#   the probe cannot follow another interface's default route and report online
++#   while the CLAT path is dead.
 +# - MMX_DEFAULT fwmark keeps mwan3 policy from capturing local probe traffic;
 +#   it is on by default and can be disabled per interface with track_fwmark='0'.
 +mwan3_init_probe_binding() {
@@ -29,16 +30,16 @@ index cdb1081..4ebdfc2 100755
 +	PROBE_FWMARK="$MMX_DEFAULT"
 +	proto=""
 +
-+	config_get_bool _bind "$INTERFACE" track_bind_device 0
-+	[ "$_bind" -eq 1 ] && PROBE_DEVICE="$DEVICE"
++	proto=$(ifstatus "$true_iface" 2>/dev/null | awk -F'"' '/"proto"/ {print $4; exit}')
++	if [ "$proto" = "464xlat" ]; then
++		PROBE_DEVICE="$DEVICE"
++	else
++		config_get_bool _bind "$INTERFACE" track_bind_device 0
++		[ "$_bind" -eq 1 ] && PROBE_DEVICE="$DEVICE"
++	fi
 +
 +	config_get_bool _mark "$INTERFACE" track_fwmark 1
 +	[ "$_mark" -eq 0 ] && PROBE_FWMARK=""
-+
-+	if [ -n "$PROBE_DEVICE" ]; then
-+		proto=$(ifstatus "$true_iface" 2>/dev/null | awk -F'"' '/"proto"/ {print $4; exit}')
-+		[ "$proto" = "464xlat" ] && PROBE_DEVICE=""
-+	fi
 +
 +	LOG debug "probe binding for $INTERFACE ($DEVICE): device=[$PROBE_DEVICE] fwmark=[$PROBE_FWMARK] proto=[$proto]"
 +}
@@ -76,7 +77,7 @@ index cdb1081..4ebdfc2 100755
  }
  
  clean_up() {
-@@ -178,6 +234,7 @@ firstconnect() {
+@@ -178,6 +235,7 @@ firstconnect() {
  
  	mwan3_get_true_iface true_iface $INTERFACE
  	network_get_device DEVICE $true_iface
@@ -84,7 +85,7 @@ index cdb1081..4ebdfc2 100755
  
  	if [ "$STATUS" != "online" ]; then
  		config_get STATUS $INTERFACE initial_state "online"
-@@ -210,6 +267,57 @@ started() {
+@@ -210,6 +268,57 @@ started() {
  	echo 1 > $MWAN3TRACK_STATUS_DIR/$INTERFACE/STARTED
  }
  
@@ -142,7 +143,7 @@ index cdb1081..4ebdfc2 100755
  update_status() {
  	local track_ip=$1
  
-@@ -287,16 +395,17 @@ main() {
+@@ -287,16 +396,17 @@ main() {
  			wait $!
  		}
  		sleep_time=$interval
@@ -162,7 +163,7 @@ index cdb1081..4ebdfc2 100755
  							wait $!
  							ping_status=$?
  							loss="$(sed $TRACK_OUTPUT -ne 's/.* \([0-9]\+\)% packet loss.*/\1/p')"
-@@ -309,7 +418,9 @@ main() {
+@@ -309,7 +419,9 @@ main() {
  						fi
  					;;
  					arping)
