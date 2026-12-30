@@ -25,13 +25,12 @@ This repo carries ROOter fixes on top of that baseline:
   with the failover uplink's address, so its replies arrive over that uplink.
   The member's own return path is never exercised, and every IPv6 member shares
   the failover uplink's fate.
-- A 464xlat probe that is not bound to its CLAT netdev can follow another
-  interface's default route and report online while the CLAT path is dead.
+- A probe that is not bound to its netdev can follow another interface's
+  default route and report online while its own path is dead. Device binding
+  is on by default with per-interface `track_bind_device='0'` opt-out;
   `proto=464xlat` members always bind `SO_BINDTODEVICE` to their CLAT netdev.
-  Other members keep device binding off by default and opt in per interface
-  with `track_bind_device='1'`. The policy mark is on by default;
-  per-interface `track_fwmark='0'` omits it for members whose probes fail with
-  the mark applied.
+  The policy mark is on by default; per-interface `track_fwmark='0'` omits it
+  for members whose probes fail with the mark applied.
 - The `flush_conntrack` uci-defaults migration handles explicit lists as well
   as the legacy `always`/`never` scalars: it removes only the tracker
   `connected`/`disconnected` churn events and keeps `ifup`/`ifdown`.
@@ -55,7 +54,7 @@ normalization. It keeps ROOter's `mwan3_get_iface_family()` preference for
 | `files/usr/sbin/mwan3track` | patched tracker (2.12.2 + ROOter fixes) |
 | `files/lib/mwan3/common.sh` | family/src-ip/route handling helpers |
 | `files/usr/share/rpcd/ucode/mwan3` | rpcd status helper |
-| `Makefile` | upstream 2.12.2 with `PKG_RELEASE` bumped 4 → 9 |
+| `Makefile` | upstream 2.12.2 with `PKG_RELEASE` bumped 4 → 10 |
 | `mwan3-v6-rederive-src.patch` | tracker fix as a re-appliable patch (from baseline) |
 | `reapply-mwan3-patch.sh` | re-applies the patch after a feeds update reverts the tracker |
 | `src/`, `test.sh`, `test-version.sh` | unmodified upstream package content |
@@ -64,7 +63,7 @@ normalization. It keeps ROOter's `mwan3_get_iface_family()` preference for
 
 - Upstream source: `https://github.com/openwrt/packages`, `net/mwan3`, at
   upstream commit `24d2074662472662eb3a540b535b0cab8f7d7460`.
-- Version: `2.12.2-r2` upstream baseline → `2.12.2-r9` here (`PKG_RELEASE` bumped so a
+- Version: `2.12.2-r2` upstream baseline → `2.12.2-r10` here (`PKG_RELEASE` bumped so a
   rebuilt ipkg is not silently reused).
 - License: GPL-2.0, as declared in the upstream `Makefile`
   (`PKG_MAINTAINER Florian Eckert <fe@dev.tdt.de>`).

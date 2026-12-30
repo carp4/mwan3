@@ -25,7 +25,7 @@
 # Do not switch them to 'balanced' here.
 #
 # Optional per-interface probe binding options:
-#   option track_bind_device '1'   bind track probes to the netdev (default 0)
+#   option track_bind_device '0'   omit SO_BINDTODEVICE from probes (default 1)
 #   option track_fwmark '0'        omit the policy mark from probes (default 1)
 # 464xlat CLAT members always bind their probes to the CLAT netdev so the
 # probe cannot leak through another interface's default route. Set track_fwmark

@@ -19,10 +19,10 @@ stop_subprocs() {
 
 # Probe socket options:
 # - SRCIP (wrapper source bind) is the default and is kept.
-# - SO_BINDTODEVICE is off by default; opt in per interface with
-#   track_bind_device='1'. 464xlat members always bind to their CLAT netdev so
-#   the probe cannot follow another interface's default route and report online
-#   while the CLAT path is dead.
+# - SO_BINDTODEVICE is on by default; per-interface track_bind_device='0' omits
+#   it. 464xlat members always bind to their CLAT netdev so the probe cannot
+#   follow another interface's default route and report online while the CLAT
+#   path is dead.
 # - MMX_DEFAULT fwmark keeps mwan3 policy from capturing local probe traffic;
 #   it is on by default and can be disabled per interface with track_fwmark='0'.
 mwan3_init_probe_binding() {
@@ -36,7 +36,7 @@ mwan3_init_probe_binding() {
 	if [ "$proto" = "464xlat" ]; then
 		PROBE_DEVICE="$DEVICE"
 	else
-		config_get_bool _bind "$INTERFACE" track_bind_device 0
+		config_get_bool _bind "$INTERFACE" track_bind_device 1
 		[ "$_bind" -eq 1 ] && PROBE_DEVICE="$DEVICE"
 	fi
 
